@@ -19,7 +19,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public ObservableCollection<Document> Documents { get; } = [];
     readonly Dictionary<Guid, EditorView> editors = [];
     readonly DocumentOrder documentOrder;
-    readonly DocumentPrivacy privacy;
+    readonly DocumentVisibility documentVisibility;
     readonly HashSet<Guid> restoredDocuments = [];
     readonly Dictionary<Guid, string?> noticedVersions = [];
     readonly Dictionary<Guid, DateTime> pendingAutoSaves = [];
@@ -31,7 +31,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         get => activeDocument;
         set
         {
-            if (value == null || !privacy.IsVisible(value) || (value == activeDocument && EditorHost.Content is EditorView) || IsAnnotating || documentOrder?.IsSorting == true || !Documents.Contains(value)) return;
+            if (value == null || !documentVisibility.IsVisible(value) || (value == activeDocument && EditorHost.Content is EditorView) || IsAnnotating || documentOrder?.IsSorting == true || !Documents.Contains(value)) return;
             activeDocument = value;
             if (EditorHost != null)
             {
@@ -65,7 +65,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     public MainWindow(WindowSession? session = null)
     {
         InitializeComponent(); DataContext = this; SearchPanel.GetEditor = () => CurrentView;
-        privacy = new(Documents, Tabs, Preferences);
+        documentVisibility = new(Documents, Tabs, Preferences);
         navigation = new(Workspace, DocumentPane, DocumentSplitter, HorizontalNavigation, TabRow, ListColumn, SplitterColumn, TabBarMenu, Preferences, App.Current.MarkChanged);
         tabStrip = new(Tabs, HorizontalNavigation, ScrollTabsLeft, ScrollTabsRight);
         _ = new EditorChromeLayout(Workspace, EditorHost, DocumentPane, DocumentSplitter, SearchPanel, ContentsView);
@@ -87,13 +87,13 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             if (session.Maximized) WindowState = WindowState.Maximized;
         }
         else navigation.SavedWidth = Math.Clamp(Preferences.ListWidth, 150, 650);
-        if (activeDocument == null) ActiveDocument = privacy.VisibleDocument() ?? NewDocument();
+        if (activeDocument == null) ActiveDocument = documentVisibility.VisibleDocument() ?? NewDocument();
         SetDocumentList(session?.DocumentList ?? (Preferences.ExplorerMode || Preferences.DocumentList), false);
         navigation.InitializeTabs(session?.ShowTabs);
         WrapToolbarMenu.Click += (_, _) => { Preferences.WrapToolbar = WrapToolbarMenu.IsChecked; ApplyPreferences(); };
         SpellcheckMenu.Click += (_, _) => { Preferences.ShowSpellcheck = SpellcheckMenu.IsChecked; foreach (var window in Application.Current.Windows.OfType<MainWindow>()) window.ApplyPreferences(); };
         MultiFileSelectionMenu.Click += (_, _) => Explorer.SetMultiFileSelection(MultiFileSelectionMenu.IsChecked);
-        Explorer.DocumentVisible = privacy.IsVisible; Explorer.EntryVisible = privacy.IsVisible;
+        Explorer.DocumentVisible = documentVisibility.IsVisible; Explorer.EntryVisible = documentVisibility.IsVisible;
         ShowPrivateDocumentsMenu.IsChecked = Preferences.ShowPrivateDocuments;
         Explorer.Initialize(Preferences, DocumentList, Documents, ActiveDocument?.Path == null ? Preferences.AutoSaveDirectory : Path.GetDirectoryName(ActiveDocument.Path), OpenExplorerFile, RenameExplorerFile, entry => DeleteExplorerEntry(entry), DeleteSelectedFiles, () => CombineFilesFromUi(Explorer.ExplorerSelection), () => NewDocument(), ShowExplorerPath, App.Current.MarkChanged);
         Explorer.EmojiForPath = path => Documents.FirstOrDefault(doc => string.Equals(doc.Path, path, StringComparison.OrdinalIgnoreCase))?.Emoji ?? DocumentEmojis.Read(Preferences, path);
@@ -106,15 +106,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Loaded += (_, _) => { initialized = true; UpdateTabWidths(); ApplyPreferences(); CurrentView?.FocusEditing(); };
         autoSaveTimer.Tick += (_, _) => FlushAutoSaves(false);
         autoSaveTimer.Start();
-        Closed += (_, _) => { Explorer.Dispose(); privacy.Dispose(); (EditorHost.Content as ExplorerPreview)?.Dispose(); documentOrder.Dispose(); autoSaveTimer.Stop(); if (Application.Current.Windows.OfType<MainWindow>().Any() && !App.Current.Exiting) { App.Current.MarkChanged(); App.Current.SaveState(); } };
+        Closed += (_, _) => { Explorer.Dispose(); documentVisibility.Dispose(); (EditorHost.Content as ExplorerPreview)?.Dispose(); documentOrder.Dispose(); autoSaveTimer.Stop(); if (Application.Current.Windows.OfType<MainWindow>().Any() && !App.Current.Exiting) { App.Current.MarkChanged(); App.Current.SaveState(); } };
     }
     public Document NewDocument(string? excludedPath = null)
     {
         Document doc;
-        try { doc = DocumentFactory.Create(Preferences, excludedPath); }
+        try { doc = DocumentFactory.Create(Preferences, excludedPath, SelectedProjectFilter); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            doc = DocumentFactory.CreateDraft(App.Current.NextNumber());
+            doc = DocumentFactory.CreateDraft(App.Current.NextNumber(), SelectedProjectFilter);
             if (IsLoaded) MessageBox.Show(this, "The auto-save folder is unavailable. This document will stay open until you save it manually.\n\n" + ex.Message, "Could not create the file", MessageBoxButton.OK, MessageBoxImage.Warning);
             else Dispatcher.BeginInvoke(() => MessageBox.Show(this, "The auto-save folder is unavailable. Use Save As to save this document.\n\n" + ex.Message, "Sin - AI Prompt"));
         }
@@ -192,7 +192,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         int index = Documents.IndexOf(doc); bool active = doc == ActiveDocument;
         Explorer.DocumentSelection.Set(doc, false);
         Documents.Remove(doc); editors.GetValueOrDefault(doc.Id)?.Dispose(); editors.Remove(doc.Id); restoredDocuments.Remove(doc.Id); noticedVersions.Remove(doc.Id); pendingAutoSaves.Remove(doc.Id); autoSaveErrors.Remove(doc.Id);
-        if (Documents.Count == 0) NewDocument(fileDeleted ? doc.Path : null); else if (active) ActiveDocument = privacy.VisibleDocument(Documents[Math.Min(index, Documents.Count - 1)]) ?? NewDocument();
+        if (Documents.Count == 0) NewDocument(fileDeleted ? doc.Path : null); else if (active) SelectVisibleDocument(Documents[Math.Min(index, Documents.Count - 1)]);
         UpdateTabWidths(); FocusEditor(); App.Current.MarkChanged();
     }
     public async Task<bool> PrepareClose()
@@ -412,7 +412,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         else if (e.Key == Key.F5) { InsertDate(); e.Handled = true; }
         else if (e.Key == Key.Escape && SearchPanel.Visibility == Visibility.Visible) { CloseSearchClick(this, e); e.Handled = true; }
     }
-    void CycleDocument(int direction) { ActiveDocument = privacy.Adjacent(ActiveDocument, direction); FocusEditor(); }
+    void CycleDocument(int direction) { ActiveDocument = documentVisibility.Adjacent(ActiveDocument, direction); FocusEditor(); }
     internal bool TryInsertShortcut(Key key, ModifierKeys modifiers, DateTime? now = null)
     {
         if (modifiers != ModifierKeys.Control || Editor == null) return false;
@@ -508,7 +508,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     void RecentOpened(object sender, RoutedEventArgs e)
     {
         RecentMenu.Items.Clear();
-        foreach (var path in Preferences.Recent.Where(privacy.IsPathVisible).Take(Settings.RecentFileLimit).ToArray()) { var item = new MenuItem { Header = path.Replace("_", "__"), ToolTip = path }; item.Click += (_, _) => OpenPaths([path]); RecentMenu.Items.Add(item); }
+        foreach (var path in Preferences.Recent.Where(documentVisibility.IsPathVisible).Take(Settings.RecentFileLimit).ToArray()) { var item = new MenuItem { Header = path.Replace("_", "__"), ToolTip = path }; item.Click += (_, _) => OpenPaths([path]); RecentMenu.Items.Add(item); }
         if (RecentMenu.Items.Count == 0) RecentMenu.Items.Add(new MenuItem { Header = "No Recently Opened Files", IsEnabled = false });
     }
     void NewlineClick(object sender, RoutedEventArgs e)

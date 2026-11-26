@@ -11,77 +11,20 @@ public partial class MainWindow
 {
     int fileOperationDepth;
     int documentLoads;
-    bool projectMoveInProgress;
-    string ProjectParent => Explorer.ExplorerMode && Directory.Exists(Explorer.WorkingFolder) ? Explorer.WorkingFolder
-        : ActiveDocument?.Path is string path ? Path.GetDirectoryName(path)! : Preferences.AutoSaveDirectory;
-    internal MenuItem CreateProjectMenu(IReadOnlyList<object> selection) => PromptProjectUi.Menu(this, Preferences, selection,
-        ProjectParent, MoveProjectsFromUi, ProjectsChanged);
-    void ProjectsChanged()
+    EditorView? backgroundParser;
+
+    EditorView DocumentParser()
     {
-        foreach (var window in Application.Current.Windows.OfType<MainWindow>()) window.Explorer.QueueRefresh();
-        App.Current.MarkChanged();
-    }
-    async void CreateProjectClick(object sender, RoutedEventArgs e)
-    {
-        if (await PromptProjectUi.CreateAsync(this, Preferences, ProjectParent) != null) ProjectsChanged();
-    }
-    void ProjectMenuOpened(object sender, RoutedEventArgs e)
-    {
-        if (e.Source != sender) return;
-        var target = (MenuItem)sender;
-        var selection = Explorer.CombineSelection.Enabled && Explorer.CombineSelection.Items.Count > 0
-            ? Explorer.CombineSelection.Items : ActiveDocument is { } document ? new object[] { document } : [];
-        var menu = CreateProjectMenu(selection); target.Items.Clear();
-        while (menu.Items.Count > 0) { var item = menu.Items[0]; menu.Items.RemoveAt(0); target.Items.Add(item); }
-    }
-    async Task MoveProjectsFromUi(IReadOnlyList<object> selection, string destination)
-    {
-        try { await MovePromptsToProject(selection, destination); }
-        catch (Exception ex) { MessageBox.Show(this, ex.Message, "Move to Project", MessageBoxButton.OK, MessageBoxImage.Error); }
-    }
-    internal async Task MovePromptsToProject(IReadOnlyList<object> selection, string destination)
-    {
-        var windows = Application.Current.Windows.OfType<MainWindow>().ToArray();
-        if (windows.Any(window => window.projectMoveInProgress || window.IsAnnotating)) throw new IOException("Finish the current image edit or project move first.");
-        var paths = selection.Select(item => item switch { Document document => document.Path, PromptEntry { IsHtml: true } entry => entry.Path, _ => null }).ToArray();
-        if (paths.Length == 0 || paths.Any(path => path == null)) throw new IOException("Select saved HTML prompts. Save new documents and uncheck other file types first.");
-        var sources = paths.Select(path => Path.GetFullPath(path!)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (sources.Any(path => OpenReferences(Path.Combine(destination, Path.GetFileName(path))).Count > 0))
-            throw new IOException("A destination file is already open. Choose another project or close that file first.");
-        var references = sources.SelectMany(OpenReferences).ToArray();
-        foreach (var window in windows) { window.fileOperationDepth++; window.projectMoveInProgress = true; }
-        documentLoads++; OpenProgress.Visibility = Visibility.Visible; OpenProgress.IsIndeterminate = true;
-        try
+        var available = CurrentView ?? editors.Values.FirstOrDefault(view => view.Initialization.IsCompletedSuccessfully || view.IsLoaded);
+        if (available != null) return available;
+        if (backgroundParser == null)
         {
-            var progress = new Progress<(int Done, int Total)>(value =>
-            {
-                OpenProgress.IsIndeterminate = false; OpenProgress.Maximum = value.Total; OpenProgress.Value = value.Done;
-                PositionStatus.Text = $"Moving to project: {value.Done}/{value.Total}";
-            });
-            var outcome = await PromptProjectSession.MoveAsync(sources, destination,
-                references.Select(reference => new PromptProjectSession.OpenDocument(reference.Doc, () => reference.Window.editors.GetValueOrDefault(reference.Doc.Id))).ToArray(),
-                CurrentView ?? GetEditor(ActiveDocument!), progress, App.Current.MarkChanged);
-            foreach (var result in outcome.Files)
-            {
-                Preferences.Recent.RemoveAll(path => string.Equals(path, result.SourcePath, StringComparison.OrdinalIgnoreCase));
-                DocumentEmojis.Rename(Preferences, result.SourcePath, result.DestinationPath); AddRecent(result.DestinationPath);
-            }
-            foreach (var (window, document) in references) { window.noticedVersions.Remove(document.Id); window.autoSaveErrors.Remove(document.Id); }
-            foreach (var window in windows)
-            {
-                window.Explorer.DocumentSelection.Clear(); window.Explorer.ExplorerSelection.Clear();
-                window.ExternalNotice.Visibility = Visibility.Collapsed; window.UpdateStatus();
-            }
-            ProjectsChanged();
-            var warnings = outcome.Files.Where(result => result.CleanupWarning != null).Select(result => "Recovery copy: " + result.CleanupWarning).Concat(outcome.RefreshWarnings).ToArray();
-            if (warnings.Length > 0) MessageBox.Show(this, "The prompt files moved. Follow-up is needed:\n\n" + string.Join("\n", warnings), "Move to Project");
+            // Explorer can act on unopened files even when the filtered tab list is empty.
+            backgroundParser = new EditorView(new Document()) { HostWindow = this, Visibility = Visibility.Hidden };
+            EditorHost.Children.Add(backgroundParser);
+            Closed += (_, _) => backgroundParser.Dispose();
         }
-        finally
-        {
-            foreach (var window in windows) { window.fileOperationDepth--; window.projectMoveInProgress = false; }
-            OpenProgress.IsIndeterminate = true; if (--documentLoads == 0) OpenProgress.Visibility = Visibility.Collapsed;
-            UpdateStatus();
-        }
+        return backgroundParser;
     }
     async void AddBundledDocumentClick(object sender, RoutedEventArgs e)
     {
@@ -92,7 +35,7 @@ public partial class MainWindow
         try
         {
             var copy = await BundledDocuments.CreateCopyAsync((string)menu.Tag,
-                BundledDocuments.WorkingDirectory(Preferences, App.Current.Store.DirectoryPath),
+                PromptProjects.CreationFolder(SelectedProjectFilter, BundledDocuments.WorkingDirectory(Preferences, App.Current.Store.DirectoryPath)),
                 Application.Current.Windows.OfType<MainWindow>().SelectMany(w => w.Documents.Select(d => d.Name)));
             if (!IsLoaded || App.Current.Exiting) return;
             AddDocument(copy); AddRecent(copy.Path!);
@@ -115,13 +58,18 @@ public partial class MainWindow
                 if (MarkdownImport.IsMarkdown(path))
                 {
                     documentLoads++; OpenProgress.Visibility = Visibility.Visible;
-                    try { path = await MarkdownImport.ConvertAsync(path, App.Current.Store.DirectoryPath, GetEditor(activeDocument!).ConvertMarkdownAsync); }
+                    try
+                    {
+                        string imports = Path.Combine(App.Current.Store.DirectoryPath, "Markdown Imports");
+                        path = await MarkdownImport.ConvertAsync(path, PromptProjects.CreationFolder(SelectedProjectFilter, imports), DocumentParser().ConvertMarkdownAsync);
+                    }
                     finally { if (--documentLoads == 0) OpenProgress.Visibility = Visibility.Collapsed; }
                 }
                 var existing = Documents.FirstOrDefault(d => string.Equals(d.Path, path, StringComparison.OrdinalIgnoreCase));
+                var doc = existing ?? TextFiles.Open(path);
+                if (!documentVisibility.MatchesProject(doc.ProjectFolder)) await SelectProjectFilter(null);
                 if (existing != null) { ActiveDocument = existing; continue; }
-                var doc = TextFiles.Open(path);
-                var empty = Documents.Count == 1 && Documents[0].Path == null && !Documents[0].Dirty && Documents[0].Text.Length == 0 ? Documents[0] : null;
+                var empty = Documents.Count == 1 && Documents[0] is { Path: null, DraftProjectFolder: null, Dirty: false, Text.Length: 0 } ? Documents[0] : null;
                 AddDocument(doc);
                 if (empty != null) RemoveDocument(empty);
                 AddRecent(path);
@@ -171,11 +119,11 @@ public partial class MainWindow
         else
         {
             (EditorHost.Content as ExplorerPreview)?.Dispose();
-            var preview = new ExplorerPreview(path, App.Current.Store.DirectoryPath, () => ActiveDocument = activeDocument) { OpenDroppedFiles = OpenDroppedPathsAsync };
+            var preview = new ExplorerPreview(path, App.Current.Store.DirectoryPath, () => SelectVisibleDocument(activeDocument)) { OpenDroppedFiles = OpenDroppedPathsAsync };
             EditorHost.Content = preview; ExternalNotice.Visibility = Visibility.Collapsed;
             Title = "Sin - AI Prompt - " + Path.GetFileName(path);
             PositionStatus.Text = "Preview"; CountStatus.Text = "Read-only";
-            try { await preview.LoadAsync(token, MarkdownImport.IsMarkdown(path) ? GetEditor(activeDocument!).ConvertMarkdownAsync : null); }
+            try { await preview.LoadAsync(token, MarkdownImport.IsMarkdown(path) ? DocumentParser().ConvertMarkdownAsync : null); }
             catch (OperationCanceledException) { preview.ShowError("Select a file to preview."); }
             catch (Exception ex) { preview.ShowError(ex.Message); throw; }
         }
@@ -189,7 +137,7 @@ public partial class MainWindow
     bool CloseExplorerPreview()
     {
         if (EditorHost.Content is not ExplorerPreview) return false;
-        ActiveDocument = activeDocument; return true;
+        SelectVisibleDocument(activeDocument); return true;
     }
 
     internal async Task RenameExplorerFile(PromptEntry entry, string name)
@@ -197,7 +145,9 @@ public partial class MainWindow
         if (entry.IsHtml)
         {
             await OpenExplorerFile(entry.Path, CancellationToken.None);
-            await RenameDocumentFile(ActiveDocument!, name);
+            if (ActiveDocument is not { } selected || !string.Equals(selected.Path, entry.Path, StringComparison.OrdinalIgnoreCase))
+                throw new IOException("The selected document changed before it could be renamed.");
+            await RenameDocumentFile(selected, name);
         }
         else if (entry.IsImage) await RenameExplorerImage(entry, name);
     }
@@ -315,10 +265,7 @@ public partial class MainWindow
     void RefreshPrivateDocuments()
     {
         ShowPrivateDocumentsMenu.IsChecked = Preferences.ShowPrivateDocuments;
-        privacy.Refresh(); Explorer.RefreshPrivacy();
-        if (activeDocument == null || !privacy.IsVisible(activeDocument) || EditorHost.Content is ExplorerPreview preview && !privacy.IsPathVisible(preview.FilePath))
-            ActiveDocument = privacy.VisibleDocument() ?? NewDocument();
-        UpdateTabWidths(); App.Current.MarkChanged();
+        RefreshNavigationVisibility(); App.Current.MarkChanged();
     }
 
     async void CombineDocumentsClick(object sender, RoutedEventArgs e) => await CombineFilesFromUi();
@@ -326,6 +273,8 @@ public partial class MainWindow
     internal async Task<Document> CombineSelectedDocuments(CombineSelection? selectedSelection = null)
     {
         var selection = selectedSelection ?? Explorer.CombineSelection;
+        var project = SelectedProjectFilter;
+        string defaultFolder = Explorer.ExplorerMode ? Preferences.ExplorerDirectory : Preferences.AutoSaveDirectory;
         var selected = selection.Items;
         if (selected.Count < 2) throw new ArgumentException("Check at least two HTML documents in the navigation list. The numbers beside them show their combination order.");
         if (selected.OfType<PromptEntry>().Any(entry => !entry.IsHtml)) throw new ArgumentException("Combine supports HTML documents. Uncheck other file types before combining.");
@@ -342,9 +291,10 @@ public partial class MainWindow
             var path = doc.Path ?? Path.Combine(App.Current.Store.DirectoryPath, "Untitled.html");
             sources.Add(new(doc.Text, new Uri(Path.GetFullPath(path)).AbsoluteUri));
         }
-        var processor = CurrentView ?? GetEditor(ActiveDocument!);
+        var processor = DocumentParser();
         var combined = await DocumentCombine.CreateAsync(sources, processor,
-            Explorer.ExplorerMode ? Preferences.ExplorerDirectory : Preferences.AutoSaveDirectory, Documents.Select(doc => doc.Name).ToArray());
+            PromptProjects.CreationFolder(project, defaultFolder), Documents.Select(doc => doc.Name).ToArray());
+        if (combined.Path == null) combined.DraftProjectFolder = project;
         foreach (var input in inputs) if (input.Emoji.Length == 0) DocumentEmojis.Set(input, "❌", Preferences);
         AddDocument(combined, scrollToTop: true); selection.Clear(); Explorer.QueueRefresh();
         return combined;
@@ -364,7 +314,7 @@ public partial class MainWindow
         {
             ActiveDocument = doc;
             var copy = await DocumentCopies.CreateAsync(doc, GetEditor(doc),
-                Application.Current.Windows.OfType<MainWindow>().SelectMany(w => w.Documents.Select(d => d.Name)));
+                Application.Current.Windows.OfType<MainWindow>().SelectMany(w => w.Documents.Select(d => d.Name)), SelectedProjectFilter);
             AddDocument(copy);
             if (copy.Path != null) AddRecent(copy.Path);
             return copy;

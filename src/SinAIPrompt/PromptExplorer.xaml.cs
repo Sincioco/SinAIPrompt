@@ -26,10 +26,15 @@ public partial class PromptExplorer : UserControl, IDisposable
     internal Func<PromptEntry, bool> EntryVisible { get; set; } = _ => true;
     internal Func<string, string> EmojiForPath { get; set; } = _ => "";
     internal Func<IReadOnlyList<object>, MenuItem>? CreateProjectMenu { get; set; }
-    internal void RefreshPrivacy()
+    internal void RefreshVisibility()
     {
         foreach (var item in DocumentSelection.Items.OfType<Document>()) if (!DocumentVisible(item)) DocumentSelection.Set(item, false);
         foreach (var item in ExplorerSelection.Items.OfType<PromptEntry>()) if (!EntryVisible(item)) ExplorerSelection.Set(item, false);
+        if (Tree.SelectedItem is TreeViewItem { Tag: PromptEntry entry } row && !EntryVisible(entry))
+        {
+            selection.Cancel();
+            row.IsSelected = false;
+        }
         filter?.Refresh();
     }
     Settings settings = null!;
@@ -46,7 +51,9 @@ public partial class PromptExplorer : UserControl, IDisposable
     int revision, busy;
     bool refreshing, disposed, changingFolder;
     string root = "";
+    string? projectScope;
     public string WorkingFolder => root;
+    internal string DefaultWorkingFolder { get; private set; } = "";
     public bool ExplorerMode => settings.ExplorerMode;
     internal Func<IReadOnlyList<(string Path, string Html)>> OpenDocuments { get; set; } = () => [];
     internal IReadOnlyList<PromptEntry> Entries => roots.Select(r => (PromptEntry)r.Tag).ToArray();
@@ -64,12 +71,12 @@ public partial class PromptExplorer : UserControl, IDisposable
         openDocuments.Tag = DocumentSelection;
         open = openFile; rename = renameFile; delete = deleteEntry; deleteSelected = deleteFiles; combineSelected = combineFiles; create = newDocument; status = showPath; changed = saveSettings;
         Folders.IsChecked = settings.ExplorerShowFolders;
-        root = settings.ExplorerDirectory.Length > 0 ? settings.ExplorerDirectory : initialFolder ?? "";
+        root = DefaultWorkingFolder = settings.ExplorerDirectory.Length > 0 ? settings.ExplorerDirectory : initialFolder ?? "";
         SetMode(settings.ExplorerMode);
         // The last active document begins rendering before directory metadata is read.
         Loaded += Start;
     }
-    async void Start(object sender, RoutedEventArgs e) { Loaded -= Start; if (root.Length > 0) await SetFolderAsync(root); }
+    async void Start(object sender, RoutedEventArgs e) { Loaded -= Start; if (projectScope == null && root.Length > 0) await SetFolderAsync(root); }
     internal void SetMode(bool explorer)
     {
         if (!explorer) selection.Cancel();
@@ -90,7 +97,26 @@ public partial class PromptExplorer : UserControl, IDisposable
         var dialog = new OpenFolderDialog { Title = "Choose Working Folder", InitialDirectory = root };
         if (dialog.ShowDialog(Window.GetWindow(this)) == true) { await SetFolderAsync(dialog.FolderName); status(root); }
     }
-    internal async Task SetFolderAsync(string path)
+    internal Task SetProjectScopeAsync(string? folder)
+    {
+        string? next = string.IsNullOrEmpty(folder) ? null : folder;
+        if (string.Equals(projectScope, next, StringComparison.OrdinalIgnoreCase)) return Task.CompletedTask;
+        projectScope = next;
+        selection.Cancel();
+        revision++;
+        watcher?.Dispose(); watcher = null;
+        roots.Clear();
+        root = next ?? DefaultWorkingFolder;
+        RootLabel.Text = root.Length > 0 ? root : "Choose a working folder";
+        ChooseFolder.IsEnabled = next == null;
+        ChooseFolder.ToolTip = next == null ? "Choose Working Folder" : "The Project menu controls the working folder";
+        if (root.Length > 0) return LoadFolderAsync(root, remember: false);
+        changingFolder = false;
+        Notice.Text = "";
+        return Task.CompletedTask;
+    }
+    internal Task SetFolderAsync(string path) => LoadFolderAsync(path, remember: projectScope == null);
+    async Task LoadFolderAsync(string path, bool remember)
     {
         int current = ++revision; changingFolder = true; refreshTimer.Stop(); SetBusy(true); Notice.Text = "";
         try
@@ -99,7 +125,9 @@ public partial class PromptExplorer : UserControl, IDisposable
             icons = await ExplorerIcons.LoadAsync();
             if (disposed || current != revision) return;
             watcher?.Dispose(); watcher = null;
-            root = Path.GetFullPath(path); settings.ExplorerDirectory = root; RootLabel.Text = root; changed();
+            root = Path.GetFullPath(path);
+            if (remember) { DefaultWorkingFolder = settings.ExplorerDirectory = root; changed(); }
+            RootLabel.Text = root;
             ChooseFolder.Content = new Image { Source = icons[3], Width = 16, Height = 16 };
             refreshing = true;
             try { roots.Clear(); foreach (var entry in entries) roots.Add(Row(entry)); filter?.Refresh(); }
@@ -109,7 +137,7 @@ public partial class PromptExplorer : UserControl, IDisposable
             watcher.Error += (_, _) => QueueRefresh(); watcher.EnableRaisingEvents = true;
             Notice.Text = entries.Count == 0 ? "No supported files in this folder." : "";
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { Notice.Text = ex.Message; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) { if (current == revision) Notice.Text = ex.Message; }
         finally { if (current == revision) changingFolder = false; SetBusy(false); }
     }
     TreeViewItem Row(PromptEntry entry)
@@ -177,7 +205,7 @@ public partial class PromptExplorer : UserControl, IDisposable
     }
     async void Selected(object sender, RoutedPropertyChangedEventArgs<object> e)
     {
-        if (refreshing || e.NewValue == restoredSelection || !ExplorerMode || !Tree.IsVisible || e.NewValue is not TreeViewItem { Tag: PromptEntry entry }) return;
+        if (refreshing || e.NewValue == restoredSelection || !ExplorerMode || !Tree.IsVisible || e.NewValue is not TreeViewItem { Tag: PromptEntry entry } || !EntryVisible(entry)) return;
         restoredSelection = null;
         selection.Cancel(); selection.Dispose(); selection = new();
         status(entry.Path);

@@ -23,11 +23,11 @@ public partial class MainWindow
             if (disk != null && references.Any(r => r.Doc.Fingerprint != null && r.Doc.Fingerprint != disk.Fingerprint))
                 throw new IOException("The parent HTML changed outside Sin - AI Prompt. Reload it before renaming its image.");
             // Reuse the already loaded editor as a pure HTML parser; no parent editor is created.
-            var converter = editors.GetValueOrDefault(ActiveDocument!.Id)!;
-            if (disk != null) disk.Text = await converter.RenameImageFileAsync(disk.Text, disk.Path!, entry.Path, destination);
+            if (disk != null) disk.Text = await DocumentParser().RenameImageFileAsync(disk.Text, disk.Path!, entry.Path, destination);
             await Task.Run(() => ImageFileRename.Commit(entry.Path, destination, disk));
             foreach (var (window, doc) in references)
             {
+                var converter = DocumentParser();
                 var view = window.editors.GetValueOrDefault(doc.Id);
                 doc.SavedText = await converter.RenameImageFileAsync(doc.SavedText, doc.Path!, entry.Path, destination);
                 if (view?.IsVisual == true)
@@ -86,14 +86,14 @@ public partial class MainWindow
             var disk = await Task.Run(() => TextFiles.Open(oldPath));
             if (references.Any(r => r.Doc.Fingerprint != null && r.Doc.Fingerprint != disk.Fingerprint))
                 throw new IOException("The file changed outside Sin - AI Prompt. Reload it before renaming.");
-            var converter = CurrentView!;
-            if (moveFolder) disk.Text = await converter.RenameImageFolderAsync(disk.Text, oldName, newName);
+            var converter = moveFolder ? DocumentParser() : null;
+            if (converter != null) disk.Text = await converter.RenameImageFolderAsync(disk.Text, oldName, newName);
             await Task.Run(() => RenameFiles(disk, destination, moveFolder ? oldFolder : null, newFolder));
             foreach (var (window, open) in references)
             {
                 var view = window.editors.GetValueOrDefault(open.Id);
                 open.Path = destination; open.Fingerprint = disk.Fingerprint;
-                if (moveFolder)
+                if (converter != null)
                 {
                     open.SavedText = await (view ?? converter).RenameImageFolderAsync(open.SavedText, oldName, newName);
                     if (view != null) await view.RenameOpenImageFolderAsync(oldName, newName);

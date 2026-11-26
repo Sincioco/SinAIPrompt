@@ -63,6 +63,38 @@ internal static class PromptProjectUi
         return menu;
     }
 
+    internal static void PopulateFilterMenu(MenuItem menu, IEnumerable<string> projectFolders, string? selected, Func<string?, Task> select)
+    {
+        menu.Items.Clear();
+        void AddChoice(string name, string? folder)
+        {
+            var item = new MenuItem
+            {
+                Header = name.Replace("_", "__"), Tag = folder, ToolTip = string.IsNullOrEmpty(folder) ? null : folder,
+                IsCheckable = true, IsChecked = string.Equals(selected, folder, StringComparison.OrdinalIgnoreCase)
+            };
+            item.Click += async (_, _) => await select(folder);
+            menu.Items.Add(item);
+        }
+        AddChoice("All", null);
+        AddChoice("Unassigned", "");
+        var folders = projectFolders.Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(Path.GetFileName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(path => path, StringComparer.OrdinalIgnoreCase).ToArray();
+        var duplicateNames = folders.ToLookup(Path.GetFileName, StringComparer.OrdinalIgnoreCase);
+        if (folders.Length > 0) menu.Items.Add(new Separator());
+        foreach (string folder in folders)
+        {
+            string name = Path.GetFileName(folder);
+            if (name.StartsWith(PromptProjects.Prefix, StringComparison.OrdinalIgnoreCase))
+                name = name[PromptProjects.Prefix.Length..];
+            if (duplicateNames[Path.GetFileName(folder)].Skip(1).Any() ||
+                name.Equals("All", StringComparison.OrdinalIgnoreCase) || name.Equals("Unassigned", StringComparison.OrdinalIgnoreCase))
+                name += $" ({Path.GetDirectoryName(folder)})";
+            AddChoice(name, folder);
+        }
+    }
+
     internal static async Task<string?> CreateAsync(Window owner, Settings settings, string defaultFolder)
     {
         var request = Ask(owner, defaultFolder);

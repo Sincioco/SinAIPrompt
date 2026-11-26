@@ -15,6 +15,7 @@ Paths below are relative to `src/`; unqualified native filenames are under
 | Documents and window UI | `SinAIPrompt/MainWindow.xaml.cs`: document list, active document, lazy editor instances, autosave queues and navigation state | Calls Core, `EditorView`, search pane and document ordering. Native navigation, 100-document startup, save/conflict checks. |
 | Find/Replace | `SearchBar.xaml/.cs` owns the left Find pane, query/options/debounce/status and virtualized result list; `EditorSearch.cs` adapts one editor; `Web/document-search.js` owns visible text mapping, excerpts, highlights and smooth match navigation, with a disposable `search-worker.js` matcher; Core `SearchEngine.cs` owns source-text matching | No search operation switches view modes. Explicit editor callbacks and request/result values; no window reference in search UI/model. Browser highlights never enter saved HTML. Source behavior passed before extraction; visual/native checks cover regex, timeouts, inline formatting, replacement and Ctrl+F. |
 | Document order | `DocumentOrder.cs` owns sorting subscriptions and cached metadata loading; each `Document` persists pin/created/modified values and Settings persists sort mode | Reorders existing models without editor creation. Missing legacy timestamps load on a worker after window construction. A narrow callback restores selection after moves. Native order/persistence and 100-document lazy-loading checks. |
+| Project navigation | `DocumentVisibility.cs` owns the per-window project choice and combines it with privacy rules. `ProjectNavigation.cs` coordinates the WPF commands, editor selection and Explorer scope. `PromptProjectUi.cs` builds the menu from known folders and open documents. | Core resolves the nearest project folder and records a draft's intended destination in session recovery. Prompt Explorer temporarily browses the selected folder. Integration checks exercise menu clicks, tabs, the Document List, Explorer, first save and moves. |
 | Prompt Explorer | `PromptExplorer.xaml/.cs` owns the working folder, loaded branches, selection cancellation, folder visibility and debounced refresh; Core `PromptDirectory.cs` reads directory metadata, using `ImageReferences.cs` for local references | Explicit open/rename/delete/new/path callbacks and immutable path/HTML snapshots. Enumeration and usage checks run on workers and never create editors. `ExplorerFileOperations.cs` owns Windows location commands, recycle calls and folder eligibility; the existing FileActions integration flushes editors and pauses autosave. Native checks cover live usage colors, valid-reference rejection, recycle/cancel, previews and navigation. |
 | Navigation layout and file previews | `NavigationLayout.cs` owns pane visibility/width; `ExplorerPreview.cs` owns one disposable, read-only image/text/PDF preview; `ExplorerIcons.cs` caches three frozen Windows Shell stock icons | Layout extracted under passing existing navigation/startup checks. Previews are outside the document/save/recovery collection; the existing host delegates selection and preserves its last active document. PDF uses installed WebView2 with scripts, external requests and downloads disabled. No new window reference or application dependency in these owners. |
 | Image-file rename | `ImageFileRename.cs` owns destination validation and the file/parent-save transaction; `Web/asset-references.js` rewrites matching local image sources relative to the explicit parent HTML | Existing `HtmlFileRename.cs` coordinates open copies, paused autosaves and conflicts; `HtmlEditorHost.cs` is the parser/live-editor adapter. Checks cover encoded/absolute/base-relative URLs, unsaved edits, collision rejection and rollback. No parent editor is created for an unopened file. |
@@ -1351,3 +1352,19 @@ duplicate isolation, image references and manual Undo checks pass. All 53 JavaSc
 syntax checks, 16 architecture fixtures and diff whitespace checks passed. Build
 and package report zero compiler warnings/errors. The architecture gate passes
 169 files with the existing MainWindow 531-line warning; no exceptions were needed.
+
+### November 27 — project selection and document creation
+
+Each window starts with All. The checked menu item determines which paths and drafts
+its navigation shows. Open documents stay in the session when a different project
+is selected. The default working folder and temporary project browser root are
+separate so returning to All restores the original directory. Explicitly opening
+a file outside the current project switches that window to All.
+
+Project command wiring, including existing move commands, occupies 137 lines in
+ProjectNavigation.cs. FileActions.cs goes from 448 to 398 lines. DocumentVisibility.cs
+extends the previous 50-line DocumentPrivacy.cs to 62 lines. MainWindow.xaml.cs stays
+at its reviewed 531 lines. ProjectFilterSelfTest.cs adds 150 lines of native integration
+coverage for the menu, visible documents, previews, recovery, first save and moves.
+The architecture gate covers 171 handwritten files with the existing MainWindow
+review warning. The visibility and persistence dependencies were reviewed separately.

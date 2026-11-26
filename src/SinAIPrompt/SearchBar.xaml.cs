@@ -26,7 +26,14 @@ public partial class SearchBar : UserControl
     internal void Refresh()
     {
         if (Visibility != Visibility.Visible) return;
-        revision++; debounce.Stop(); debounce.Start();
+        revision++; debounce.Stop();
+        if (GetEditor() == null)
+        {
+            Results.ItemsSource = null;
+            Status.Text = "";
+            return;
+        }
+        debounce.Start();
     }
     internal async Task<SearchResult> ExecuteAsync(string action, int target = 0)
     {

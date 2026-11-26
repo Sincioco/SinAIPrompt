@@ -20,13 +20,14 @@ public partial class MainWindow
     {
         if (!await FlushDocument(doc)) return false;
         var firstSave = doc.Path == null && destinationPath == null
-            ? await DocumentTitleSave.ResolveAsync(doc, editors.GetValueOrDefault(doc.Id), Explorer.WorkingFolder, Preferences.AutoSaveDirectory) : null;
+            ? await DocumentTitleSave.ResolveAsync(doc, editors.GetValueOrDefault(doc.Id), Explorer.DefaultWorkingFolder, Preferences.AutoSaveDirectory) : null;
         string? path = destinationPath ?? doc.Path ?? (saveAs ? null : firstSave?.Path);
         bool automatic = !saveAs && firstSave?.Path != null;
         if (saveAs || path == null)
         {
             var dialog = new SaveFileDialog { Title = "Save As", FileName = firstSave?.FileName ?? (doc.Path == null && !Path.HasExtension(doc.Name) ? doc.Name + ".html" : doc.Name), Filter = "HTML Documents (*.html;*.htm)|*.html;*.htm|All files (*.*)|*.*", DefaultExt = ".html", AddExtension = true, OverwritePrompt = true, CheckPathExists = true };
             if (doc.Path != null) dialog.InitialDirectory = Path.GetDirectoryName(doc.Path);
+            else if (doc.DraftProjectFolder != null && DocumentTitleSave.FirstSaveFolder(doc, Explorer.DefaultWorkingFolder, Preferences.AutoSaveDirectory) is string folder) dialog.InitialDirectory = folder;
             if (dialog.ShowDialog(this) != true) return false;
             path = dialog.FileName;
         }
@@ -38,8 +39,19 @@ public partial class MainWindow
             if (conflict && MessageBox.Show(this, "This file changed outside Sin - AI Prompt or was moved. Replace it with the text in this tab?", "File changed", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return false;
             var view = editors.GetValueOrDefault(doc.Id);
             if (view == null && doc.Path != null && !string.Equals(path, doc.Path, StringComparison.OrdinalIgnoreCase))
-            { ActiveDocument = doc; view = CurrentView; }
+            {
+                if (documentVisibility.IsVisible(doc)) ActiveDocument = doc;
+                view = GetEditor(doc);
+                if (view.Parent == null)
+                {
+                    view.IsHitTestVisible = false;
+                    view.IsEnabled = false;
+                    view.Browser.SetPresentation(EditorPresentation.Hidden);
+                    EditorHost.Children.Add(view);
+                }
+            }
             string original = doc.Text;
+            string? previousProject = doc.ProjectFolder;
             string? relocated = view == null ? null : await view.PrepareSaveAsAsync(path!);
             if (relocated != null) doc.Text = relocated;
             try { TextFiles.Save(doc, path!, conflict, createNew: automatic); }
@@ -47,7 +59,9 @@ public partial class MainWindow
             DocumentEmojis.Set(doc, doc.Emoji, Preferences);
             if (view != null) await view.RefreshBase(reloadDocument: relocated == null);
             if (relocated != null) { view!.AcceptHtml(doc.Text); view.ReloadSavedHtml(); }
-            AddRecent(path!); noticedVersions.Remove(doc.Id); autoSaveErrors.Remove(doc.Id); pendingAutoSaves.Remove(doc.Id); ExternalNotice.Visibility = Visibility.Collapsed; UpdateStatus(); App.Current.MarkChanged(); return true;
+            AddRecent(path!); noticedVersions.Remove(doc.Id); autoSaveErrors.Remove(doc.Id); pendingAutoSaves.Remove(doc.Id); ExternalNotice.Visibility = Visibility.Collapsed; UpdateStatus(); App.Current.MarkChanged();
+            if (!string.Equals(previousProject, doc.ProjectFolder, StringComparison.OrdinalIgnoreCase)) RefreshProjectMembership();
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.EncoderFallbackException)
         { MessageBox.Show(this, "Could not save the file. Your text is still open.\n\n" + ex.Message, "Sin - AI Prompt", MessageBoxButton.OK, MessageBoxImage.Error); return false; }

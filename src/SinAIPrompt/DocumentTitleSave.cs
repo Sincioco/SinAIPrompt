@@ -23,7 +23,7 @@ internal static class DocumentTitleSave
             DateTime.TryParseExact(document.Name[..15], "yyyy-MM-dd HHmm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
             ? document.Name[..15] : document.CreatedUtc.ToLocalTime().ToString("yyyy-MM-dd HHmm", CultureInfo.InvariantCulture);
         string stem = prefix + " - " + title, fileName = stem + ".html";
-        string? folder = Directory.Exists(workingFolder) ? workingFolder : Directory.Exists(autoSaveFolder) ? autoSaveFolder : null;
+        string? folder = FirstSaveFolder(document, workingFolder, autoSaveFolder);
         if (folder == null) return new(fileName, null);
         return await Task.Run(() =>
         {
@@ -35,5 +35,13 @@ internal static class DocumentTitleSave
                     return new FirstSaveName(name, path);
             }
         });
+    }
+
+    internal static string? FirstSaveFolder(Document document, string workingFolder, string autoSaveFolder)
+    {
+        string preferredFolder = PromptProjects.CreationFolder(document.DraftProjectFolder, workingFolder);
+        if (Directory.Exists(preferredFolder)) return preferredFolder;
+        string fallback = PromptProjects.CreationFolder(document.DraftProjectFolder, autoSaveFolder);
+        return Directory.Exists(fallback) ? fallback : null;
     }
 }

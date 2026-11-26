@@ -79,6 +79,11 @@ also offers the current selection's project destinations. Each move carries its
 matching image folder and updates local HTML references. Unsaved edits stay open,
 locks remain intact, and existing destination files are never overwritten.
 
+Open the **Project** menu to filter tabs and the Document List. Choose a project
+to browse its folder in Prompt Explorer and assign newly created documents to it.
+An unsaved draft remembers that project for its first save. **Unassigned** shows
+documents outside project folders. **All** shows documents across projects.
+
 In the Image Editor, select an image and choose **Divide Into Cells**. Adjust
 **Vertical dividers** for columns and **Horizontal dividers** for rows. Horizontal
 dividers default to one line halfway down the image; use one vertical and one

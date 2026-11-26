@@ -40,7 +40,7 @@ internal static class DocumentPrivacySelfTest
             check(!window.Tabs.Items.Contains(document) && !window.DocumentList.Items.Contains(document) && window.ActiveDocument != document,
                 "Hiding private documents removes their tabs and list rows and switches away from private content");
             var next = new Document();
-            using (var visibility = new DocumentPrivacy(new([original, document, next]), new ListBox(), settings))
+            using (var visibility = new DocumentVisibility(new([original, document, next]), new ListBox(), settings))
                 check(visibility.Adjacent(original, 1) == next && visibility.Adjacent(next, -1) == original,
                     "Keyboard document cycling skips hidden private tabs in both directions");
             check(explorer.Tree.Items.Cast<TreeViewItem>().Single(row => ((PromptEntry)row.Tag).Path == path).Visibility == Visibility.Collapsed &&

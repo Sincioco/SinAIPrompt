@@ -14,10 +14,14 @@ public sealed class Document : INotifyPropertyChanged
     public string? Path
     {
         get => path;
-        set { path = value; ProjectSuffix = PromptProjects.DisplaySuffix(value); }
+        set { path = value; savedProjectFolder = PromptProjects.ContainingFolder(System.IO.Path.GetDirectoryName(value)); }
     }
+    string? savedProjectFolder;
+    public string? DraftProjectFolder { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
-    public string ProjectSuffix { get; private set; } = "";
+    public string? ProjectFolder => Path != null ? savedProjectFolder : string.IsNullOrEmpty(DraftProjectFolder) ? null : DraftProjectFolder;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ProjectSuffix => Path == null || PromptProjects.IsHtml(Path) ? PromptProjects.FormatSuffix(ProjectFolder) : "";
     public string? DraftName { get; set; }
     public string Text { get; set; } = "";
     public string SavedText { get; set; } = "";
@@ -143,6 +147,7 @@ public static class TextFiles
         else { var enc = EncodingFor(doc.EncodingName); bytes = [.. enc.GetPreamble(), .. enc.GetBytes(doc.Text.Replace("\n", doc.NewLine))]; }
         AtomicWrite(path, bytes, createNew: createNew);
         doc.DraftName = null;
+        doc.DraftProjectFolder = null;
         if (doc.CreatedUtc == default) doc.CreatedUtc = File.GetCreationTimeUtc(path);
         doc.ModifiedUtc = File.GetLastWriteTimeUtc(path);
         doc.Path = path; doc.IsReadOnly = DocumentAccess.IsReadOnly(path); doc.SavedText = doc.Text; doc.SavedEncoding = doc.EncodingName; doc.SavedNewLine = doc.NewLine; doc.Fingerprint = Hash(bytes); doc.Notify();
@@ -208,18 +213,19 @@ public sealed class WindowSession
 public sealed class Session { public int Version { get; set; } = 1; public List<WindowSession> Windows { get; set; } = []; }
 public static class DocumentFactory
 {
-    public static Document CreateDraft(int number) => new()
+    public static Document CreateDraft(int number, string? projectFilter = null) => new()
     {
         UntitledNumber = number,
+        DraftProjectFolder = projectFilter,
         CreatedUtc = DateTime.UtcNow, ModifiedUtc = DateTime.UtcNow,
         DraftName = DateTime.Now.ToString("yyyy-MM-dd HHmm", System.Globalization.CultureInfo.InvariantCulture) + $" - Prompt {number}"
     };
 
-    public static Document Create(Settings settings, string? excludedPath = null)
+    public static Document Create(Settings settings, string? excludedPath = null, string? projectFilter = null)
     {
         settings.NextDocumentNumber = Math.Max(1, settings.NextDocumentNumber);
-        if (string.IsNullOrWhiteSpace(settings.AutoSaveDirectory)) return CreateDraft(settings.NextDocumentNumber++);
-        string directory = System.IO.Path.GetFullPath(settings.AutoSaveDirectory);
+        if (string.IsNullOrWhiteSpace(settings.AutoSaveDirectory)) return CreateDraft(settings.NextDocumentNumber++, projectFilter);
+        string directory = System.IO.Path.GetFullPath(PromptProjects.CreationFolder(projectFilter, settings.AutoSaveDirectory));
         Directory.CreateDirectory(directory);
         while (true)
         {

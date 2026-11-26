@@ -7,7 +7,7 @@ namespace SinAIPrompt;
 // embed their copied images until the user chooses a save location.
 internal static class DocumentCopies
 {
-    internal static async Task<Document> CreateAsync(Document source, EditorView view, IEnumerable<string> openNames)
+    internal static async Task<Document> CreateAsync(Document source, EditorView view, IEnumerable<string> openNames, string? projectFilter = null)
     {
         await view.FlushAsync();
         var names = openNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -22,7 +22,7 @@ internal static class DocumentCopies
                 !Directory.Exists(destination) && !Directory.Exists(Path.Combine(parent!, Path.GetFileNameWithoutExtension(name))))) break;
         }
         string html = destination == null ? await view.ExportAsync(duplicate: true) : (await view.PrepareSaveAsAsync(destination))!;
-        var copy = new Document { DraftName = name, Text = html, EncodingName = source.EncodingName,
+        var copy = new Document { DraftName = name, DraftProjectFolder = source.Path == null ? projectFilter ?? source.DraftProjectFolder : null, Text = html, EncodingName = source.EncodingName,
             NewLine = source.NewLine, Zoom = source.Zoom, AutoSave = source.AutoSave && destination != null,
             CreatedUtc = DateTime.UtcNow, ModifiedUtc = DateTime.UtcNow };
         if (destination != null)

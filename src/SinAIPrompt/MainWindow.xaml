@@ -27,6 +27,9 @@
     <MenuItem Header="Close Window" InputGestureText="Ctrl+Shift+W" Click="WindowCloseClick"/>
     <MenuItem Header="E_xit" Click="ExitClick"/>
    </MenuItem>
+   <MenuItem x:Name="ProjectFilterMenu" Header="_Project" Template="{StaticResource CompactMenuHeader}" SubmenuOpened="ProjectFilterMenuOpened">
+    <MenuItem Header="All"/>
+   </MenuItem>
    <MenuItem Header="_Edit" Template="{StaticResource CompactMenuHeader}" SubmenuOpened="EditOpened">
     <MenuItem x:Name="UndoMenu" Header="_Undo" InputGestureText="Ctrl+Z" Click="UndoClick"/>
     <MenuItem x:Name="RedoMenu" Header="_Redo" InputGestureText="Ctrl+Y" Click="RedoClick"/>

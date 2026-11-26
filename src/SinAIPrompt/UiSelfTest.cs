@@ -126,6 +126,7 @@ internal static class UiSelfTest
             await DocumentPrivacySelfTest.Run(window, Check);
             await PromptExplorerSelfTest.Run(window, Check);
             await PromptProjectSessionSelfTest.Run(window, folder, Check);
+            await ProjectFilterSelfTest.Run(window, folder, Check);
             string saved = File.ReadAllText(first.Path!); File.AppendAllText(first.Path!, "<!-- external -->");
             bool conflict = false;try { TextFiles.Save(first, first.Path!); } catch (IOException) { conflict = true; }
             Check(conflict, "External file conflict prevents silent overwrite");

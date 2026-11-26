@@ -7,15 +7,36 @@ public static class PromptProjects
 
     public static string DisplaySuffix(string? documentPath)
     {
-        if (documentPath == null || !Path.GetExtension(documentPath).Equals(".html", StringComparison.OrdinalIgnoreCase)) return "";
-        for (string? folder = Path.GetDirectoryName(documentPath); !string.IsNullOrEmpty(folder); folder = Path.GetDirectoryName(folder))
+        return IsHtml(documentPath) ? FormatSuffix(ContainingFolder(Path.GetDirectoryName(documentPath))) : "";
+    }
+
+    internal static bool IsHtml(string? path) =>
+        string.Equals(Path.GetExtension(path), ".html", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(Path.GetExtension(path), ".htm", StringComparison.OrdinalIgnoreCase);
+
+    internal static string FormatSuffix(string? project) =>
+        string.IsNullOrEmpty(project) ? "" : " (" + Path.GetFileName(project)[Prefix.Length..].Trim() + ")";
+
+    public static string? ContainingFolder(string? folder)
+    {
+        if (string.IsNullOrWhiteSpace(folder)) return null;
+        for (folder = Normalize(folder); folder != null; folder = Path.GetDirectoryName(folder))
         {
             string name = Path.GetFileName(folder);
-            if (!name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)) continue;
-            string project = name[Prefix.Length..].Trim();
-            if (project.Length > 0) return " (" + project + ")";
+            if (name.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(name[Prefix.Length..])) return folder;
         }
-        return "";
+        return null;
+    }
+
+    // null keeps the normal destination. An empty selection means Unassigned:
+    // use the nearest parent outside all project folders.
+    public static string CreationFolder(string? projectFilter, string defaultFolder)
+    {
+        if (projectFilter == null) return defaultFolder;
+        if (projectFilter.Length > 0) return projectFilter;
+        while (ContainingFolder(defaultFolder) is string project)
+            defaultFolder = Path.GetDirectoryName(project)!;
+        return defaultFolder;
     }
 
     public static string Create(string parentFolder, string name)

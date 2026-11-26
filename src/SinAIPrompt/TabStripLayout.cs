@@ -31,7 +31,12 @@ internal sealed class TabStripLayout
     }
     public void Update()
     {
-        if (tabs.Items.Count == 0 || row.ActualWidth <= 0) return;
+        if (tabs.Items.Count == 0)
+        {
+            left.Visibility = right.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (row.ActualWidth <= 0) return;
         if (scroll == null && row.IsVisible)
         {
             tabs.ApplyTemplate(); scroll = FindScroll(tabs);

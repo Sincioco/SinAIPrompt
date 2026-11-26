@@ -60,6 +60,7 @@ internal sealed class SessionPersistence(Func<Store> getStore, Func<Settings> ge
                 Documents = window.Documents.Select(document => new Document
                 {
                     Id = document.Id, Path = document.Path, DraftName = document.DraftName,
+                    DraftProjectFolder = document.DraftProjectFolder,
                     Text = document.Text, SavedText = document.SavedText,
                     EncodingName = document.EncodingName, SavedEncoding = document.SavedEncoding,
                     NewLine = document.NewLine, SavedNewLine = document.SavedNewLine,
