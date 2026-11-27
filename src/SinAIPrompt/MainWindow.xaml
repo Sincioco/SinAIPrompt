@@ -27,9 +27,6 @@
     <MenuItem Header="Close Window" InputGestureText="Ctrl+Shift+W" Click="WindowCloseClick"/>
     <MenuItem Header="E_xit" Click="ExitClick"/>
    </MenuItem>
-   <MenuItem x:Name="ProjectFilterMenu" Header="_Project" Template="{StaticResource CompactMenuHeader}" SubmenuOpened="ProjectFilterMenuOpened">
-    <MenuItem Header="All"/>
-   </MenuItem>
    <MenuItem Header="_Edit" Template="{StaticResource CompactMenuHeader}" SubmenuOpened="EditOpened">
     <MenuItem x:Name="UndoMenu" Header="_Undo" InputGestureText="Ctrl+Z" Click="UndoClick"/>
     <MenuItem x:Name="RedoMenu" Header="_Redo" InputGestureText="Ctrl+Y" Click="RedoClick"/>
@@ -47,6 +44,9 @@
     <MenuItem x:Name="DateTimeMenu" Header="_Date/Time" InputGestureText="F5" SubmenuOpened="DateTimeOpened"><MenuItem Header="Choose A Format"/></MenuItem>
     <MenuItem Header="Insert _Separator (80 Underscores)" InputGestureText="Ctrl+L" Click="InsertSeparatorClick"/>
     <MenuItem Header="_Insert Date/Time And Separator" Click="InsertDateAndSeparatorClick"/>
+   </MenuItem>
+   <MenuItem x:Name="ProjectFilterMenu" Header="_Project" Template="{StaticResource CompactMenuHeader}" SubmenuOpened="ProjectFilterMenuOpened">
+    <MenuItem Header="All"/>
    </MenuItem>
    <MenuItem Header="_View" Template="{StaticResource CompactMenuHeader}" SubmenuOpened="ViewOpened">
     <MenuItem Header="Visual Editor / View Source" InputGestureText="Ctrl+Shift+U" Click="SourceClick"/><Separator/><MenuItem Header="_Zoom"><MenuItem Header="Zoom In" InputGestureText="Ctrl+Plus" Click="ZoomInClick"/><MenuItem Header="Zoom Out" InputGestureText="Ctrl+Minus" Click="ZoomOutClick"/><MenuItem Header="Restore Default Zoom" InputGestureText="Ctrl+0" Click="ResetZoomClick"/></MenuItem>
